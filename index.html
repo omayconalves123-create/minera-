@@ -1,0 +1,155 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Mineraí</title>
+<meta name="claude:search" content="Mineraí, jogo 3D de mineração por toques. Golpeie rochas com a picareta, suba de nível, faça combos e abra baús para ganhar picaretas raras.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:inherit;margin:0;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}body{background:radial-gradient(circle at 50% 40%,#5a3b78,#1d1230 75%);color:#fff;font:700 16px ui-rounded,Roboto,sans-serif;display:flex;flex-direction:column;max-width:480px;margin:auto;overflow:hidden}
+header,nav{display:flex;gap:8px;padding:10px 12px;justify-content:space-between;align-items:center}
+.bar{height:12px;margin:0 12px;background:#0006;border-radius:9px;overflow:hidden;flex:none}.bar i{display:block;height:100%;background:linear-gradient(90deg,#ffb02e,#ffe46b);transition:width .2s}
+button{font:inherit;border:0;border-radius:16px;padding:13px;background:#ffffff1f;color:#fff;box-shadow:0 4px #0005}button:active{transform:translateY(3px);box-shadow:none}
+button.on,.go{background:#ffc43d;color:#2a1736}button:disabled{opacity:.4}nav button{flex:1}
+main{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;padding:8px 12px;text-align:center;position:relative}
+#palco{flex:1;min-height:0;position:relative;touch-action:none}canvas{display:block;position:absolute;inset:0}
+.g{display:grid;grid-template-columns:1fr 1fr;gap:10px;overflow:auto;padding-bottom:6px}.g svg{width:80px;height:80px}
+#msg{min-height:22px;color:#ffe46b;font-size:18px}
+.f{position:absolute;pointer-events:none;font-size:24px;text-shadow:0 2px 4px #000;animation:s .8s forwards}@keyframes s{to{transform:translateY(-90px);opacity:0}}
+#palco{border-radius:20px;overflow:hidden}header button{padding:8px 10px}
+</style></head><body>
+<header><span id="nv"></span><span id="mo"></span><span id="ra"></span><button id="mus">🎵</button><button id="som">🔊</button></header><div class="bar"><i id="xp"></i></div>
+<main id="tela"></main><nav id="nav"></nav>
+<script>
+const R=[["Comum","#b9b3c2",55],["Incomum","#5fd18b",27],["Rara","#55a8ff",12],["Épica","#c07bff",5],["Lendária","#ffb02e",1]];
+const P=[["Clássica",0,1,[-1.3,-.3,-.7,.25,0,.4,.7,.25,1.3,-.3,.5,0,0,.05,-.5,0]],
+["Martelo de bico",1,1.4,[-1.1,.55,.3,.55,1.4,.1,.3,-.15,-1.1,-.15]],
+["Asa dupla",2,2,[-1,.75,0,.2,1,.75,1.4,.1,1,-.5,0,0,-1,-.5,-1.4,.1]],
+["Lua crescente",3,3,[-1.5,-.7,-1,.4,0,.8,1,.4,1.5,-.7,.7,0,0,.15,-.7,0]],
+["Coroa do fundo",4,5,[-1.4,0,-.7,.55,-.8,1.1,-.25,.65,0,1.3,.25,.65,.8,1.1,.7,.55,1.4,0,0,-.35]]];
+const CORES=["#c9ced6","#e08a4f","#ffd23f","#4fe0c0","#4aa3ff","#b877ff","#ff5f7e","#8cff5a","#ffffff","#ff3b30"];
+let s={nv:1,xp:0,mo:0,ra:0,pu:1,tem:[0],eq:0,mudo:0},aba="Mina",hp,max,raro,golpe=-1,bateu,segura=0,combo=0,ultimo=0,treme=0,abrindo=-1;
+try{Object.assign(s,JSON.parse(localStorage.getItem("veio")))}catch(e){}
+const salvar=()=>{try{localStorage.setItem("veio",JSON.stringify(s))}catch(e){}};
+const $=i=>document.getElementById(i);
+const n=v=>v<1e3?Math.floor(v):v<1e6?(v/1e3).toFixed(1)+" mil":v<1e9?(v/1e6).toFixed(1)+" mi":(v/1e9).toFixed(1)+" bi";
+const precisa=()=>20+3*s.nv*s.nv,custo=()=>Math.ceil(15*1.17**(s.pu-1)),dano=()=>Math.ceil(s.pu*1.09**(s.pu-1)*P[s.eq][2]),cor=()=>CORES[Math.floor((s.pu-1)/10)%10];
+let ac;
+function tom(f,d,tipo="square",v=.12,fim=f,atraso=0){if(s.mudo)return;try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume();
+const t=ac.currentTime+atraso,o=ac.createOscillator(),g=ac.createGain();o.type=tipo;o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(fim,t+d);
+g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+d)}catch(e){}}
+const amostras={};
+for(const nome of ["rocha","quebra"])fetch(nome+".mp3").then(r=>r.ok?r.arrayBuffer():Promise.reject()).then(b=>{ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.decodeAudioData(b,a=>amostras[nome]=a)}).catch(()=>{});
+function toca(nome,vel){const b=amostras[nome];if(!b)return false;if(!s.mudo){ac.resume();const o=ac.createBufferSource();o.buffer=b;o.playbackRate.value=vel;const g=ac.createGain(),t=ac.currentTime;g.gain.setValueAtTime(1,t);g.gain.setValueAtTime(1,t+1);g.gain.linearRampToValueAtTime(0,t+1.6);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+1.6)}return true}
+let ruido;
+function estouro(d,f,v,atraso=0,tipo="bandpass",q=1){if(s.mudo)return;try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume();
+if(!ruido){ruido=ac.createBuffer(1,ac.sampleRate,ac.sampleRate);const a=ruido.getChannelData(0);for(let i=0;i<a.length;i++)a[i]=Math.random()*2-1}
+const t=ac.currentTime+atraso,o=ac.createBufferSource(),fl=ac.createBiquadFilter(),g=ac.createGain();o.buffer=ruido;fl.type=tipo;fl.frequency.value=f;fl.Q.value=q;
+g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(fl).connect(g).connect(ac.destination);o.start(t,Math.random()*.4);o.stop(t+d)}catch(e){}}
+function picada(crit){const r=Math.random;
+if(!toca("rocha",.85+r()*.3)){estouro(.025,1600,1,0,"highpass");estouro(.11,700,1,.004,"bandpass",.8);
+for(let i=0;i<(crit?18:10);i++)estouro(.008+r()*.025,700+r()*2600,.3+r()*.7,.015+r()*(crit?.22:.14),"bandpass",2.5);
+estouro(.2,240,1,0,"lowpass");tom(105,.13,"sine",.5,36)}
+tom(2000+r()*400,.05,"triangle",.06)}
+function quebra(){if(toca("quebra",1))return;estouro(.5,520,.8,0,"lowpass");tom(95,.3,"sine",.45,32);
+for(let i=0;i<16;i++)estouro(.025+Math.random()*.06,500+Math.random()*2800,.3*Math.random()+.08,.03+Math.random()*.5,"bandpass",4)}
+const melodia=a=>a.forEach((f,i)=>tom(f,.22,"triangle",.18,f,i*.09));
+
+const T=THREE,cena=new T.Scene(),cam=new T.PerspectiveCamera(45,1,.1,100),ren=new T.WebGLRenderer({antialias:true,alpha:true});
+ren.setPixelRatio(Math.min(devicePixelRatio,2));cam.position.set(0,.3,9);
+cena.add(new T.HemisphereLight(0xffffff,0x3a2060,.8));const sol=new T.DirectionalLight(0xfff0d0,.9);sol.position.set(-3,5,6);cena.add(sol);
+const mat=(c,e=0)=>new T.MeshStandardMaterial({color:c,flatShading:true,roughness:.55,metalness:.15,emissive:c,emissiveIntensity:e});
+const malha=(g,m,pai=cena)=>{const o=new T.Mesh(g,m);pai.add(o);return o};
+function picareta(){const g=new T.Group(),sh=new T.Shape(),p=P[s.eq][3];for(let i=0;i<p.length;i+=2)sh[i?"lineTo":"moveTo"](p[i],p[i+1]);
+malha(new T.CylinderGeometry(.13,.17,3,8),mat("#8a5a3b"),g).position.y=1.4;
+const c=malha(new T.ExtrudeGeometry(sh,{depth:.25,bevelThickness:.08,bevelSize:.06,bevelSegments:1}),mat(cor(),.15),g);c.position.set(0,2.8,-.12);
+malha(new T.TorusGeometry(.2,.07,6,12),mat(R[P[s.eq][1]][1],.6),g).position.y=2.45;g.children[2].rotation.x=Math.PI/2;return g}
+cena.fog=new T.Fog(0x1d1230,9,22);
+const az=(a,b)=>a+Math.random()*(b-a);
+{const g=new T.IcosahedronGeometry(13,3),a=g.attributes.position;for(let i=0;i<a.count;i++){const k=1+.13*Math.sin(a.getX(i)*3+a.getY(i)*5+a.getZ(i)*2);a.setXYZ(i,a.getX(i)*k,a.getY(i)*k,a.getZ(i)*k)}g.computeVertexNormals();const m=mat("#4a3560");m.side=T.BackSide;malha(g,m)}
+const pedra=(x,y,z,r,c)=>{const o=malha(new T.DodecahedronGeometry(r),mat(c));o.position.set(x,y,z);o.rotation.set(az(0,3),az(0,3),az(0,3));return o};
+for(let i=0;i<45;i++)pedra(az(-6,6),az(-3,-2.6),az(-5,1),az(.3,.8),"#3d2b4f").scale.y=.5;
+for(let i=0;i<16;i++){const c=malha(new T.ConeGeometry(az(.2,.5),az(1,2.6),6),mat("#3d2b4f"));c.position.set(az(-6,6),az(4,5),az(-5,-1));c.rotation.z=Math.PI}
+for(const [x,y,c] of [[-3.3,-1.6,"#4fffe0"],[3.4,.9,"#c07bff"],[-3,2.3,"#55a8ff"]])for(let i=0;i<4;i++){const o=malha(new T.OctahedronGeometry(.25),mat(c,.8));o.position.set(x+az(-.3,.3),y+az(-.3,.3),-2.5);o.scale.y=2.4;o.rotation.z=az(-.7,.7)}
+const tochas=[-3,3].map(x=>{const l=new T.PointLight(0xff9a3c,1,9);l.position.set(x,.8,.5);cena.add(l);return l});
+const pg=new T.BufferGeometry(),pv=[];for(let i=0;i<120;i++)pv.push(az(-4,4),az(-3,4),az(-3,2));pg.setAttribute("position",new T.Float32BufferAttribute(pv,3));
+const poeira=new T.Points(pg,new T.PointsMaterial({color:0xffe0b0,size:.04,transparent:true,opacity:.6}));cena.add(poeira);
+let sonda,fase=0;const raio=new T.Raycaster(),frente=new T.Vector3(0,0,-1),cima=new T.Vector3(0,1,0);
+function ponto(x,y){raio.set(new T.Vector3(x,y,5),frente);const h=raio.intersectObject(sonda)[0];if(h){h.point.z+=.03;return h.point}}
+function rachar(){const nivel=Math.floor((1-hp/max)*5);while(fase<nivel){fase++;const m=new T.MeshBasicMaterial({color:raro?0x9ffff0:0x120818});
+for(let r=0;r<3;r++){let x=az(-.2,.2),y=az(-.2,.2),ang=r*2.1+az(0,1.5),ant=ponto(x,y);
+for(let i=0;i<3+fase;i++){ang+=az(-.7,.7);x+=Math.cos(ang)*.2;y+=Math.sin(ang)*.2;const p=ponto(x,y);if(!p||!ant)break;
+const d=p.clone().sub(ant),w=.012+fase*.007,o=malha(new T.CylinderGeometry(w,w,d.length()+w,5),m,rocha);o.position.copy(ant).add(p).multiplyScalar(.5);o.quaternion.setFromUnitVectors(cima,d.normalize());ant=p}}
+if(!amostras.rocha)for(let i=0;i<4+fase;i++)estouro(az(.012,.035),az(1500,4500),.4,.06+i*.022+az(0,.012),"highpass")}}
+let relogio,passo=0;
+function nota(f,d,v,atraso=0,tipo="sine"){const t=ac.currentTime+atraso,o=ac.createOscillator(),g=ac.createGain();o.type=tipo;o.frequency.value=f;
+g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(v,t+d*.3);g.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+d)}
+function compasso(){if(s.semMusica||document.hidden)return;
+const i=passo++%4,c=[[220,261.6,329.6],[174.6,220,261.6],[261.6,329.6,392],[196,246.9,293.7]][i];
+c.forEach(f=>nota(f,5.6,.06,0,"triangle"));nota(c[0]/2,5,.07);
+[[659.3,523.3,440,523.3],[523.3,440,349.2,440],[659.3,784,659.3,523.3],[587.3,493.9,392,493.9]][i].forEach((f,k)=>nota(f,1.9,.085,k*1.2))}
+function musica(){if(relogio)return;try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume();compasso();relogio=setInterval(compasso,4800)}catch(e){}}
+addEventListener("pointerdown",musica);document.addEventListener("visibilitychange",()=>{if(ac)document.hidden?ac.suspend():ac.resume()});
+let pic,rocha=new T.Group();cena.add(rocha);
+const bau=new T.Group();cena.add(bau);
+malha(new T.BoxGeometry(2.6,1.3,1.7),mat("#8a5a3b"),bau).position.y=-.9;
+const tampa=new T.Group();tampa.position.set(0,-.25,-.85);bau.add(tampa);
+malha(new T.BoxGeometry(2.7,.55,1.8),mat("#a66d45"),tampa).position.set(0,.27,.85);
+malha(new T.BoxGeometry(.4,.6,.2),mat("#ffc43d",.4),bau).position.set(0,-.4,.9);
+let premio;const lascas=[],lg=new T.TetrahedronGeometry(.17);
+function estilhaco(q,c){const m=mat(c,.3);while(q--){const o=malha(lg,m);o.position.set((Math.random()-.5),Math.random()-.3,1.4);
+o.v=new T.Vector3((Math.random()-.5)*7,Math.random()*6,Math.random()*3);o.vida=.8;lascas.push(o)}}
+const corRocha=()=>raro?"#3b6d78":["#8d7a9f","#a06f62","#5f86ac","#6f9a63"][Math.floor((s.nv-1)/5)%4];
+function nova(){max=hp=Math.ceil(8*1.12**(s.nv-1));raro=Math.random()<.07;cena.remove(rocha);rocha=new T.Group();cena.add(rocha);
+const g=new T.IcosahedronGeometry(1.6,1),a=g.attributes.position;for(let i=0;i<a.count;i++){const x=a.getX(i),y=a.getY(i),z=a.getZ(i),k=1+.17*Math.sin(x*5+y*9+z*7+hp);a.setXYZ(i,x*k,y*k,z*k)}
+g.computeVertexNormals();malha(g,mat(corRocha()),rocha);sonda=new T.Mesh(g);fase=0;
+if(raro)for(let i=0;i<7;i++){const c=malha(new T.OctahedronGeometry(.35),mat("#4fffe0",.7),rocha),q=i*.9;c.position.set(Math.cos(q)*1.3,Math.sin(q*2)*1.1,1);c.scale.y=1.8;c.rotation.z=q}
+rocha.scale.setScalar(.1)}
+function hud(){$("nv").textContent="⭐ "+s.nv;$("mo").textContent="🪙 "+n(s.mo);$("ra").textContent="💎 "+s.ra;$("xp").style.width=Math.min(100,100*s.xp/precisa())+"%";$("som").textContent=s.mudo?"🔇":"🔊";
+const u=$("up");if(u){u.textContent=`Melhorar picareta ${s.pu} → ${s.pu+1} (🪙 ${n(custo())})`;u.disabled=s.mo<custo();$("st").textContent=`${raro?"💎 Rocha rara! ":""}Vida ${n(Math.max(0,hp))}/${n(max)}`;$("vida").style.width=Math.max(0,100*hp/max)+"%"}
+const a=$("ab");if(a)a.disabled=s.ra<5||abrindo>=0}
+const msg=t=>{const m=$("msg");if(m)m.textContent=t};
+function voa(t,c){const p=$("palco");if(!p)return;const e=document.createElement("div");e.className="f";e.textContent=t;e.style.cssText=`color:${c};left:${25+Math.random()*40}%;top:35%`;p.append(e);setTimeout(()=>e.remove(),800)}
+function impacto(){const t=Date.now();combo=t-ultimo<700?combo+1:1;ultimo=t;const crit=Math.random()<.1,d=Math.min(dano()*(crit?3:1),Math.ceil(max/(crit?2.5:5)));hp-=d;treme=crit?.3:.15;
+estilhaco(crit?16:7,corRocha());voa((crit?"Crítico! ":"")+n(d),crit?"#ff6b6b":"#fff");picada(crit);navigator.vibrate?.(crit?35:12);
+if(hp>0){rachar();rocha.scale.setScalar(.93)}
+if(combo>4)msg(`Combo ${combo}! Moedas x${(1+Math.min(combo,50)/50).toFixed(1)}`);
+if(hp<=0){const g=Math.ceil(max*.5*(1+Math.min(combo,50)/50));s.mo+=g;s.xp+=5+2*s.nv;voa("+"+n(g)+" 🪙","#ffe46b");estilhaco(30,corRocha());quebra();
+if(raro){s.ra++;msg("💎 Minério raro!");melodia([660,880,1320])}
+while(s.xp>=precisa()){s.xp-=precisa();s.nv++;msg("Nível "+s.nv+"!");melodia([523,659,784,1047])}
+nova();salvar()}hud()}
+function equipar(){if(pic)cena.remove(pic);pic=picareta();pic.position.set(2.3,-1.7,1.6);cena.add(pic)}
+function upar(){if(s.mo<custo())return;s.mo-=custo();s.pu++;melodia([440,660]);if(s.pu%10==1){msg("Nova cor de picareta!");melodia([523,784,1047,1568])}salvar();equipar();hud()}
+function abrir(){if(s.ra<5||abrindo>=0)return;s.ra-=5;let x=Math.random()*100,r=0;while(r<4&&x>=R[r][2])x-=R[r++][2];
+const i=P.findIndex(p=>p[1]==r);let t;if(s.tem.includes(i)){const g=custo()*(r+1);s.mo+=g;t=`Repetida (${R[r][0]}): +${n(g)} moedas`}else{s.tem.push(i);t=`Nova! ${P[i][0]} (${R[r][0]})`}
+salvar();abrindo=0;hud();msg("Abrindo...");[0,1,2,3,4,5].forEach(k=>tom(200+k*90,.1,"square",.12,200+k*90,k*.16));
+setTimeout(()=>{const eq=s.eq;s.eq=i;premio=picareta();s.eq=eq;premio.scale.setScalar(.6);cena.add(premio);premio.visible=aba=="Baú";estilhaco(40,R[r][1]);melodia([523,659,784,1047,1319]);msg(t)},1000);
+setTimeout(()=>{abrindo=-1;hud()},1800)}
+const svg=(p,i)=>{let q="";for(let k=0;k<p.length;k+=2)q+=p[k]+","+-p[k+1]+" ";return `<svg viewBox="-1.7 -1.6 3.4 4"><path d="M0 0V2.2" stroke="#8a5a3b" stroke-width=".25"/><polygon points="${q}" fill="${cor()}" stroke="${R[P[i][1]][1]}" stroke-width=".1"/></svg>`};
+function mostrar(){const m=$("tela");segura=0;[...$("nav").children].forEach(b=>b.className=b.textContent==aba?"on":"");
+if(premio){cena.remove(premio);premio=null}
+if(aba=="Picaretas"){m.innerHTML='<div class="g">'+P.map((p,i)=>`<button data-i="${i}" ${s.tem.includes(i)?"":"disabled"} class="${i==s.eq?"on":""}">${svg(p[3],i)}<br>${p[0]}<br><small>${R[p[1]][0]}, dano x${p[2]}</small></button>`).join("")+"</div>";
+m.firstChild.onclick=e=>{const b=e.target.closest("button");if(b&&!b.disabled){s.eq=+b.dataset.i;salvar();equipar();tom(700,.1);mostrar()}}}
+else{const mina=aba=="Mina";m.innerHTML=mina?'<div id="msg">Segure na tela para minerar</div><div id="palco"></div><div id="st"></div><div class="bar"><i id="vida"></i></div><button class="go" id="up"></button>':`<div id="msg"></div><div id="palco"></div><button class="go" id="ab">Abrir baú (💎 5)</button><small>${R.map(r=>`<span style="color:${r[1]}">${r[0]} ${r[2]}%</span>`).join(" · ")}</small>`;
+const p=$("palco");p.append(ren.domElement);rocha.visible=pic.visible=mina;bau.visible=!mina;
+ren.setSize(p.clientWidth,p.clientHeight);cam.aspect=p.clientWidth/p.clientHeight;cam.fov=cam.aspect<.8?2*Math.atan(Math.tan(.414)*.8/cam.aspect)*57.3:45;cam.updateProjectionMatrix();
+if(mina){$("up").onclick=upar;p.onpointerdown=()=>{segura=1;if(golpe<0){golpe=0;bateu=0}}}else $("ab").onclick=abrir}
+hud()}
+onpointerup=onpointercancel=()=>segura=0;onresize=()=>mostrar();
+for(const a of["Mina","Picaretas","Baú"]){const b=document.createElement("button");b.textContent=a;b.onclick=()=>{aba=a;tom(500,.06);mostrar()};$("nav").append(b)}
+$("mus").onclick=()=>{s.semMusica^=1;$("mus").style.opacity=s.semMusica?.4:1;salvar()};$("mus").style.opacity=s.semMusica?.4:1;
+$("som").onclick=()=>{s.mudo^=1;salvar();hud()};
+const mix=(a,b,k)=>a+(b-a)*k;let antes=0;
+function quadro(t){requestAnimationFrame(quadro);const dt=Math.min(.05,(t-antes)/1000)||0;antes=t;
+if(segura&&golpe<0&&aba=="Mina"){golpe=0;bateu=0}
+let a=.05;if(golpe>=0){golpe+=dt/.26;const g=golpe;a=g<.3?mix(.05,-.3,g/.3):g<.55?mix(-.3,.95,(g-.3)/.25):mix(.95,.05,(g-.55)/.45);
+if(g>=.55&&!bateu){bateu=1;if(aba=="Mina")impacto()}if(g>=1)golpe=-1}
+pic.rotation.z=a;rocha.scale.setScalar(mix(rocha.scale.x,1,.15));rocha.rotation.y=Math.sin(t/1800)*.25;
+treme=Math.max(0,treme-dt);cam.position.x=(Math.random()-.5)*treme*.8;
+bau.rotation.y=Math.sin(t/900)*.25;bau.position.x=abrindo>=0&&abrindo<1?Math.sin(t/25)*.08:0;
+if(abrindo>=0)abrindo+=dt;tampa.rotation.x=mix(tampa.rotation.x,abrindo>1||premio?-1.9:0,.15);
+if(premio){premio.rotation.y+=dt*2;premio.position.y=mix(premio.position.y,.1,.06)}
+for(let i=lascas.length;i--;){const o=lascas[i];o.v.y-=14*dt;o.position.addScaledVector(o.v,dt);o.rotation.x+=dt*9;if((o.vida-=dt)<0){cena.remove(o);lascas.splice(i,1)}}
+tochas.forEach((l,i)=>l.intensity=1+Math.sin(t/90+i*3)*.12+Math.sin(t/37+i)*.08);poeira.rotation.y=Math.sin(t/7000)*.3;poeira.position.y=Math.sin(t/3000)*.2;
+ren.render(cena,cam)}
+nova();equipar();mostrar();requestAnimationFrame(quadro);
+</script></body></html>
